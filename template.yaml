@@ -1,0 +1,88 @@
+# yaml-language-server: $schema=https://json.schemastore.org/catalog-info.json
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: backstage-system
+  title: New System
+  description: Register a new system in the IDP software catalog
+spec:
+  owner: group:platform
+  type: system
+
+  parameters:
+    - title: System Details
+      required:
+        - name
+        - description
+        - owner
+      properties:
+        name:
+          title: System Name
+          type: string
+          description: >
+            Human-readable display name, e.g. "Order Management". Spaces and hyphens are allowed.
+            The scaffolder lowercases the name and replaces spaces with dashes to derive the slug (e.g. "order-management").
+            CamelCase is not auto-converted, use space-separated words instead.
+          pattern: "^[a-zA-Z][a-zA-Z0-9 -]*$"
+          ui:autofocus: true
+        description:
+          title: Description
+          type: string
+          description: Short description of what this system provides
+        owner:
+          title: Owner Team
+          type: string
+          description: The team responsible for this system
+          ui:field: OwnerPicker
+          ui:options:
+            # Only catalog Groups are valid owners for systems
+            allowArbitraryValues: false
+            catalogFilter:
+              kind: Group
+
+  steps:
+    # Step 1: Fetch the current idp-catalog repo to get the existing catalog-info.yaml
+    - id: fetch-catalog
+      name: Fetch current catalog
+      action: fetch:plain
+      input:
+        url: https://gitlab.home.rottlr.de/idp/platform/idp-catalog
+        targetPath: .
+
+    # Step 2: Append the new System entity as a separate YAML document.
+    # Multi-document YAML (separated by ---) lets us add entries without
+    # replacing or knowing the full existing content.
+    - id: append-system
+      name: Append system entry
+      action: fs:append
+      input:
+        path: ./catalog-info.yaml
+        content: |
+          ---
+          apiVersion: backstage.io/v1alpha1
+          kind: System
+          metadata:
+            name: ${{ parameters.name | lower | replace(" ", "-") }}
+            title: ${{ parameters.name }}
+            description: ${{ parameters.description }}
+          spec:
+            owner: ${{ parameters.owner }}
+
+    # Step 3: Push the updated catalog-info.yaml directly to main.
+    # The entity appears in the catalog after the next GitLab entity provider
+    # sync (configured per environment).
+    - id: push-catalog
+      name: Push catalog update
+      action: gitlab:repo:push
+      input:
+        repoUrl: "gitlab.home.rottlr.de?repo=idp-catalog&owner=idp%2Fplatform"
+        branchName: main
+        commitMessage: "feat: register ${{ parameters.name | lower | replace(' ', '-') }} system"
+        sourcePath: .
+        commitAction: update
+
+  output:
+    links:
+      - title: Catalog commit
+        url: "https://gitlab.home.rottlr.de/idp/platform/idp-catalog/-/commit/${{ steps['push-catalog'].output.commitHash }}"
+        icon: gitlab
